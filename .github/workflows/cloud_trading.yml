@@ -2,8 +2,9 @@ name: Cloud Trading Harness (Unlimited Minutes)
 
 on:
   schedule:
-    # Session 1: 00:15 WAT (23:15 UTC previous day Sun-Thu)
-    - cron: '15 23 * * 0-4'
+    # NOTE: the 00:15 WAT open is owned by the worker's 23:45 WAT pre-market warmup
+    # (a same-slot cron here would kill-before-boot the warmup session). The worker
+    # */5m cron is the primary dispatcher; these crons are the mid-day refresh.
     # Session 2: 06:00 WAT (05:00 UTC Mon-Fri)
     - cron: '0 5 * * 1-5'
     # Session 3: 11:45 WAT (10:45 UTC Mon-Fri)

@@ -23,9 +23,17 @@ echo "===================================================================="
 
 # Weekend Dormancy Check (Saturday / Sunday in WAT)
 DAY_OF_WEEK=$(TZ="Africa/Lagos" date +%u)
+WAT_MINUTES=$(TZ="Africa/Lagos" date '+%H %M' | awk '{printf "%d", ($1*60)+$2}')
 if [ "$DAY_OF_WEEK" -ge 6 ] && [ "${FORCE_RUN:-false}" != "true" ]; then
-    echo "[Cloud Harness] Weekend Dormancy: Markets closed. Standby until Monday 00:15 WAT. Clean exit."
-    exit 0
+    # Pre-market warmup: Sunday 23:45-24:00 WAT boots the fleet ahead of Monday's
+    # 00:15 open (the worker dispatches at 23:45; the engine's warmup exit-exemption
+    # keeps the runner alive until the open). Saturday stays fully dormant.
+    if [ "$DAY_OF_WEEK" -eq 7 ] && [ "$WAT_MINUTES" -ge 1425 ]; then
+        echo "[Cloud Harness] Pre-market warmup window (Sun 23:45 WAT): proceeding with Monday pre-boot."
+    else
+        echo "[Cloud Harness] Weekend Dormancy: Markets closed. Standby until Monday 00:15 WAT. Clean exit."
+        exit 0
+    fi
 fi
 
 # 1. Download compiled standalone engine binary from private release (OTA)
