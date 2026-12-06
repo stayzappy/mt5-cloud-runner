@@ -90,9 +90,13 @@ try:
             f.write(f'HARD_FLOOR={acc.get("hard_floor", 400000.0 if aid == "funded_500k" else 0.0)}\n')
             f.write(f'PROTECTED_ACCOUNT={acc.get("protected_account", True if aid == "funded_500k" else False)}\n')
             f.write(f'MAX_WEEKLY_TRADES={acc.get("max_weekly_trades", 3)}\n')
+            f.write(f'MAX_WEEKLY_WINS={acc.get("max_weekly_wins", 2)}\n')
             f.write(f'MAX_WEEKLY_LOSSES={acc.get("max_weekly_losses", 2)}\n')
-            f.write(f'MAX_DAILY_TRADES={acc.get("max_daily_trades", 2)}\n')
+            f.write(f'MAX_DAILY_TRADES={acc.get("max_daily_trades", 1)}\n')
             f.write(f'WEEKLY80_MODE={is_w80}\n')
+            f.write(f'LOCK_GREEN_WEEK={is_w80}\n')
+            f.write(f'ENFORCE_CASHOUT_FLOOR={not is_w80}\n')
+            f.write(f'ENVELOPE_GATE_ENABLED={"disabled" if is_w80 else "enforce"}\n')
             f.write(f'SL_PIPS={acc.get("sl_pips", 6.3)}\n')
             f.write(f'TP_PIPS={acc.get("tp_pips", 9.5)}\n')
             f.write(f'BE_TRIGGER_PIPS={acc.get("be_trigger_pips", 999.0 if is_w80 else 999.0)}\n')
@@ -108,8 +112,6 @@ try:
                 f.write(f'MAX_SINGLE_TRADE_PAYOUT={acc.get("max_single_trade_payout")}\n')
             if acc.get("max_daily_wins"):
                 f.write(f'MAX_DAILY_WINS={acc.get("max_daily_wins")}\n')
-            if acc.get("max_weekly_wins"):
-                f.write(f'MAX_WEEKLY_WINS={acc.get("max_weekly_wins")}\n')
             if acc.get("reward_ratio"):
                 f.write(f'REWARD_RATIO={acc.get("reward_ratio", 3.0)}\n')
             if acc.get("kinetic_fraction"):
