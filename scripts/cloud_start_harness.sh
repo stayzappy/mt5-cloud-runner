@@ -95,20 +95,20 @@ RUN set -eu; \
     curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
     apt-get update; \
     if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386; then \
-        echo "[Wine Upgrade] Direct winehq-devel upgrade failed; printing solver diagnostics..."; \
-        DEBIAN_FRONTEND=noninteractive apt-get install -s -o Debug::pkgProblemResolver=yes winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
-        echo "[Wine Upgrade] Trying winehq-devel=10.14~bookworm-1..."; \
-        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; then \
-            echo "[Wine Upgrade] Falling back to winehq-stable..."; \
-            DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
-        fi; \
+        echo "[Wine Upgrade] Direct winehq-devel upgrade failed (2026-12-07: wine-devel 11.11 repo metadata broken); pinning 10.14."; \
     fi; \
+    # Remove the shipped 9.17 FIRST: a one-step multi-arch upgrade fails with
+    # "trying to overwrite /opt/wine-devel/bin/wine, which is also in package
+    # wine-devel-i386:i386 9.17" (old i386 still owns the shared paths).
+    DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends \
+        winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 \
+        wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
     WVER=$(wine --version); \
     echo "[Wine Upgrade] Installed ${WVER}"; \
-    echo "$WVER" | grep -qE '^wine-(1[0-9]|[2-9][0-9])\.'
+    echo "$WVER" | grep -qE '^wine-10\.'
 DOCKERFILE_EOF
         docker build -t lprett/mt5linux:mt5-installed "${WINE_BUILD_DIR}"
         rm -rf "${WINE_BUILD_DIR}"
