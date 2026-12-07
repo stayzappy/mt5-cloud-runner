@@ -1,0 +1,111 @@
+name: MT5 Cloud Diagnostic Probe (Manual Only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe-tarball:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Cache Modern MT5 Package
+        uses: actions/cache@v4
+        with:
+          path: data/mt5_modern_build.tar.gz
+          key: mt5-modern-build-pkg-v1
+      - name: Inspect mt5_modern_build.tar.gz
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ ! -f data/mt5_modern_build.tar.gz ]; then
+            gh release download latest-engine --repo stayzappy/mt5-forex-bot --pattern "mt5_modern_build.tar.gz" --dir data --clobber
+          fi
+          ls -lh data/mt5_modern_build.tar.gz
+          tar -tvzf data/mt5_modern_build.tar.gz | head -40
+          mkdir -p /tmp/tar_check
+          tar -xzf data/mt5_modern_build.tar.gz -C /tmp/tar_check
+          python3 - << 'PY'
+          import os, struct
+          for root, _, files in os.walk('/tmp/tar_check'):
+              for fn in files:
+                  if fn.lower().endswith('.exe'):
+                      p = os.path.join(root, fn)
+                      b = open(p, 'rb').read()
+                      idx = b.find(b'\xbd\x04\xef\xfe')
+                      ver = struct.unpack('<4H', b[idx+8:idx+16]) if idx != -1 else None
+                      if idx != -1:
+                          ms, ls = struct.unpack('<II', b[idx+8:idx+16])
+                          ver = (ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff)
+                      print(os.path.relpath(p, '/tmp/tar_check'), len(b), 'ver=', ver)
+          PY
+
+  probe-latest-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe lprett/mt5linux:latest
+        run: |
+          docker pull lprett/mt5linux:latest
+          docker run --rm --entrypoint sh lprett/mt5linux:latest -c '
+            cat /etc/os-release | head -5;
+            wine --version 2>&1 || true;
+            ls -la / /app /app/src 2>/dev/null || true;
+            head -80 /app/src/main.sh /app/start.sh /start.sh 2>/dev/null || true;
+            which python3 wine wine64 2>/dev/null || true
+          '
+          docker run -d --name latest_probe --security-opt seccomp=unconfined -p 18820:18812 lprett/mt5linux:latest
+          for i in $(seq 1 18); do
+            sleep 5
+            echo "--- t=${i}x5s ---"
+            docker ps -a --filter name=latest_probe --format "{{.Status}}"
+            if docker exec latest_probe sh -c 'ls "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/terminal64.exe" 2>/dev/null || find / -maxdepth 4 -name "terminal64.exe" 2>/dev/null' | grep -q terminal64; then
+              docker exec latest_probe sh -c 'ps aux; wine --version; pip list 2>/dev/null || wine python -m pip list 2>/dev/null' || true
+              break
+            fi
+          done
+          docker logs --tail 60 latest_probe || true
+          docker rm -f latest_probe || true
+
+  probe-wine10-hang:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Probe Wine 10.14 hang cause on mt5-installed
+        run: |
+          docker pull lprett/mt5linux:mt5-installed
+          mkdir -p /tmp/w10 && cat << 'EOF' > /tmp/w10/Dockerfile
+          FROM lprett/mt5linux:mt5-installed
+          RUN set -eu; \
+              apt-get update; \
+              apt-get install -y --no-install-recommends curl ca-certificates gnupg x11-utils; \
+              mkdir -p /etc/apt/keyrings; \
+              curl -fsSL https://dl.winehq.org/wine-builds/winehq.key | gpg --dearmor --yes -o /etc/apt/keyrings/winehq-archive.key; \
+              rm -f /etc/apt/sources.list.d/winehq*.sources /etc/apt/sources.list.d/winehq*.list; \
+              curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
+              apt-get update; \
+              DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends \
+                  winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 \
+                  wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; \
+              apt-get clean; rm -rf /var/lib/apt/lists/*
+          EOF
+          docker build -t mt5_w10_diag /tmp/w10
+          docker run -d --name w10_diag --security-opt seccomp=unconfined \
+            -e WINEDEBUG=err+all,fixme-all \
+            -e WINEDLLOVERRIDES="mscoree,mshtml=" \
+            -e MT5_HOST=0.0.0.0 -e VNC_PASSWORD=password \
+            mt5_w10_diag
+          sleep 35
+          echo "=== PS ==="
+          docker exec w10_diag ps aux
+          echo "=== X11 WINDOWS ==="
+          docker exec -e DISPLAY=:100 w10_diag xwininfo -root -tree 2>&1 || true
+          echo "=== TODAY LOGS ==="
+          docker exec w10_diag sh -c 'find /opt/wineprefix -name "2026*.log" -mmin -10 -exec ls -la {} + -exec sh -c "cat \"{}\" | tr -d \"\\000\" | tail -30" \;'
+          echo "=== PROBE TEST ==="
+          docker exec w10_diag sh -c 'cd /mt5linux && timeout 25 wine python -c "import rpyc; c=rpyc.classic.connect(\"127.0.0.1\", 18812); m=c.modules[\"MetaTrader5\"]; print(\"init:\", m.initialize(), m.last_error(), m.terminal_info())"' 2>&1 || true
+          echo "=== DOCKER LOGS ==="
+          docker logs w10_diag 2>&1 | head -100
+          docker rm -f w10_diag || true
