@@ -6,6 +6,7 @@ on:
 jobs:
   test-10-14-and-11-0-with-6328:
     strategy:
+      fail-fast: false
       matrix:
         wine_spec:
           - name: wine-10.14
@@ -31,10 +32,10 @@ jobs:
           docker pull lprett/mt5linux:mt5-installed
           mkdir -p /tmp/wtest && cat << EOF > /tmp/wtest/Dockerfile
           FROM lprett/mt5linux:mt5-installed
-          COPY terminal64.exe "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/terminal64.exe"
-          COPY MetaEditor64.exe "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe"
-          COPY metatester64.exe "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/metatester64.exe"
+          COPY terminal64.exe MetaEditor64.exe metatester64.exe /tmp/mt5_new/
           RUN set -eu; \
+              cp -f /tmp/mt5_new/* "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/"; \
+              rm -rf /tmp/mt5_new; \
               apt-get update; \
               apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
               mkdir -p /etc/apt/keyrings; \
