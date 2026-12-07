@@ -4,15 +4,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  test-10-14-and-11-0-with-6328:
-    strategy:
-      fail-fast: false
-      matrix:
-        wine_spec:
-          - name: wine-10.14
-            pkgs: "winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1"
-          - name: wine-11.0
-            pkgs: "winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386"
+  test-wine11-6328-ipc:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -21,7 +13,7 @@ jobs:
         with:
           path: data/mt5_modern_build.tar.gz
           key: mt5-modern-build-pkg-v1
-      - name: Test ${{ matrix.wine_spec.name }} + 6328 + MetaTrader5 5.0.6231
+      - name: Test wine-11.0 + 6328 + user.reg + full recompilation wait
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
@@ -30,7 +22,7 @@ jobs:
           fi
           mkdir -p /tmp/mt5_6328 && tar -xzf data/mt5_modern_build.tar.gz -C /tmp/mt5_6328
           docker pull lprett/mt5linux:mt5-installed
-          mkdir -p /tmp/wtest && cat << EOF > /tmp/wtest/Dockerfile
+          mkdir -p /tmp/wtest && cat << 'EOF' > /tmp/wtest/Dockerfile
           FROM lprett/mt5linux:mt5-installed
           COPY terminal64.exe MetaEditor64.exe metatester64.exe /tmp/mt5_new/
           RUN set -eu; \
@@ -44,30 +36,28 @@ jobs:
               curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
               apt-get update; \
               DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends ${{ matrix.wine_spec.pkgs }}; \
-              apt-get clean; rm -rf /var/lib/apt/lists/*; \
-              wine --version
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
+              apt-get clean; rm -rf /var/lib/apt/lists/*
           EOF
           cp /tmp/mt5_6328/terminal64.exe /tmp/mt5_6328/MetaEditor64.exe /tmp/mt5_6328/metatester64.exe /tmp/wtest/
-          docker build -t mt5_prep_base /tmp/wtest
+          docker build -t mt5_w11_base /tmp/wtest
 
-          # Run wineboot -u and pip install INSIDE seccomp=unconfined container, then commit!
-          docker run -d --name prep --security-opt seccomp=unconfined --entrypoint sh mt5_prep_base -c "sleep 300"
-          docker exec prep sh -c 'WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u && WINEDEBUG=-all wine python -m pip install -q -U MetaTrader5 && WINEDEBUG=-all wine python -m pip show MetaTrader5 | grep Version && (WINEDEBUG=-all wineserver -k || true) && (WINEDEBUG=-all wineserver -w || true)'
-          docker commit --change 'ENTRYPOINT ["./start.sh"]' --change 'CMD []' prep mt5_test_img
+          docker run -d --name prep --security-opt seccomp=unconfined --entrypoint sh mt5_w11_base -c "sleep 300"
+          docker cp config/profiles/mt5_headless/user.reg prep:/opt/wineprefix/user.reg
+          docker cp config/profiles/mt5_headless/system.reg prep:/opt/wineprefix/system.reg
+          docker cp config/profiles/mt5_headless/Config/terminal.ini "prep:/opt/wineprefix/drive_c/Program Files/MetaTrader 5/Config/terminal.ini"
+          docker exec prep sh -c 'WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u && WINEDEBUG=-all wine python -m pip install -q -U MetaTrader5 && (WINEDEBUG=-all wineserver -k || true)'
+          docker commit --change 'ENTRYPOINT ["./start.sh"]' --change 'CMD []' prep mt5_w11_img
           docker rm -f prep
 
-          docker run -d --name mt5_test --security-opt seccomp=unconfined \
+          docker run -d --name mt5_w11 --security-opt seccomp=unconfined \
             -e WINEDLLOVERRIDES="mscoree,mshtml=" \
-            -e MT5_HOST=0.0.0.0 -e VNC_PASSWORD=password mt5_test_img
-          sleep 25
-          echo "=== LOGS ==="
-          docker exec mt5_test sh -c 'find /opt/wineprefix -name "2026*.log" -mmin -5 -exec sh -c "echo FILE:{}; cat \"{}\" | tr -d \"\\000\" | tail -25" \;'
-          echo "=== RPYC INIT TEST ==="
-          for i in 1 2 3 4; do
-            OUT=$(docker exec mt5_test sh -c 'cd /mt5linux && timeout 25 wine python -c "import rpyc; c=rpyc.classic.connect(\"127.0.0.1\", 18812); c._config[\"sync_request_timeout\"]=20; m=c.modules[\"MetaTrader5\"]; ok=m.initialize(); ti=m.terminal_info(); print(\"RPYC_OK\", ok, m.last_error(), getattr(ti,\"build\",None))"' 2>&1 || true)
-            echo "attempt $i: $OUT"
-            echo "$OUT" | grep -q "RPYC_OK True" && break
-            sleep 5
-          done
-          docker rm -f mt5_test || true
+            -e MT5_HOST=0.0.0.0 -e VNC_PASSWORD=password mt5_w11_img
+          echo "=== Waiting 75s for full recompilation ==="
+          sleep 75
+          docker exec mt5_w11 sh -c 'find /opt/wineprefix -name "2026*.log" -mmin -5 -exec sh -c "echo FILE:{}; cat \"{}\" | tr -d \"\\000\" | tail -25" \;'
+          echo "=== DIRECT WINE PYTHON INIT ==="
+          docker exec mt5_w11 sh -c 'cd /mt5linux && timeout 25 wine python -c "import MetaTrader5 as m; ok=m.initialize(r\"C:\\Program Files\\MetaTrader 5\\terminal64.exe\", portable=False); print(\"DIRECT_INIT:\", ok, m.last_error(), getattr(m.terminal_info(),\"build\",None))"' 2>&1 || true
+          echo "=== RPYC INIT ==="
+          docker exec mt5_w11 sh -c 'cd /mt5linux && timeout 25 wine python -c "import rpyc; c=rpyc.classic.connect(\"127.0.0.1\", 18812); c._config[\"sync_request_timeout\"]=20; m=c.modules[\"MetaTrader5\"]; ok=m.initialize(); print(\"RPYC_INIT:\", ok, m.last_error(), getattr(m.terminal_info(),\"build\",None))"' 2>&1 || true
+          docker rm -f mt5_w11 || true
