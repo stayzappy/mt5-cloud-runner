@@ -129,6 +129,18 @@ fi
 echo "[Cloud Harness] Waiting 10s for container initialization..."
 sleep 10
 
+# 3b. Pin the terminal build: MT5 build 6380 (auto-updated 2026-12-07) hangs on the
+# available Wine builds (9.17 refuses it, 10.14/11.0 hang). Neutering the liveupdate
+# binary keeps the proven 6230 terminal from the cached package; the compose
+# extra_hosts block is the network-level backstop.
+for cname in $ACTIVE_SERVICES mt5 mt5_b mt5_c mt5_d; do
+    [ -n "$cname" ] || continue
+    docker exec "$cname" sh -c '
+        LU=$(ls -d /opt/wineprefix/drive_c/users/root/AppData/Roaming/MetaQuotes/Terminal/*/liveupdate 2>/dev/null | head -1)
+        [ -n "$LU" ] && chmod -x "$LU/terminal64.exe" 2>/dev/null && echo "[Cloud Harness] liveupdate binary disabled in '"$cname"'"
+    ' 2>/dev/null || true
+done
+
 # 4. Bring every container to a verified MT5-ready state before launching the fleet.
 #
 #    Background: the lprett/mt5linux image now ships an old MT5 terminal build

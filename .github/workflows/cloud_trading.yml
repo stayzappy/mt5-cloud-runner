@@ -90,7 +90,7 @@ jobs:
           # containers). The base image (wine 9.17 + MT5 6230 via LiveUpdate) is
           # the known-good trading configuration, so skip the upgrade until a
           # verified-good wine build is pinned.
-          SKIP_WINE_UPGRADE: ${{ vars.SKIP_WINE_UPGRADE || 'false' }}
+          SKIP_WINE_UPGRADE: ${{ vars.SKIP_WINE_UPGRADE || 'true' }}
         run: |
           bash scripts/cloud_start_harness.sh
 
