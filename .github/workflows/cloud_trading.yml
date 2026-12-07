@@ -87,3 +87,15 @@ jobs:
         run: |
           bash scripts/cloud_start_harness.sh
 
+      - name: Upload Cloud Harness & MT5 Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-harness-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            logs/
+            data/active_accounts.json
+            data/active_services.txt
+          if-no-files-found: ignore
+          retention-days: 7
+

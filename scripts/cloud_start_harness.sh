@@ -72,6 +72,40 @@ if [ -f config/dual_pair_accounts.json ]; then
     done < <(python3 -c "import json; [print(a) for a in json.load(open('config/dual_pair_accounts.json'))]" 2>/dev/null || true)
 fi
 
+# 2b. Upgrade Wine inside lprett/mt5linux:mt5-installed to Wine >= 10.0 on cloud runners
+# MetaQuotes MT5 build 6380+ rejects/freezes on Wine 9.17; upgrading winehq-devel keeps
+# the existing Debian bookworm /opt/wineprefix, RPyC server, and named pipes intact.
+if [ "${SKIP_WINE_UPGRADE:-false}" != "true" ]; then
+    echo "[Cloud Harness] Ensuring container image lprett/mt5linux:mt5-installed has Wine >= 10.0..."
+    docker pull lprett/mt5linux:mt5-installed
+    CURRENT_WINE=$(docker run --rm --entrypoint wine lprett/mt5linux:mt5-installed --version 2>/dev/null || echo "unknown")
+    echo "[Cloud Harness] Base image Wine version: ${CURRENT_WINE}"
+    if echo "$CURRENT_WINE" | grep -qE '^wine-(1[0-9]|[2-9][0-9])\.'; then
+        echo "[Cloud Harness] Image already runs ${CURRENT_WINE}; skipping Wine upgrade."
+    else
+        WINE_BUILD_DIR=$(mktemp -d)
+        cat << 'DOCKERFILE_EOF' > "${WINE_BUILD_DIR}/Dockerfile"
+FROM lprett/mt5linux:mt5-installed
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
+    mkdir -p /etc/apt/keyrings; \
+    curl -fsSL https://dl.winehq.org/wine-builds/winehq.key | gpg --dearmor --yes -o /etc/apt/keyrings/winehq-archive.key; \
+    rm -f /etc/apt/sources.list.d/winehq*.sources /etc/apt/sources.list.d/winehq*.list; \
+    curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*; \
+    WVER=$(wine --version); \
+    echo "[Wine Upgrade] Installed ${WVER}"; \
+    echo "$WVER" | grep -qE '^wine-(1[0-9]|[2-9][0-9])\.'
+DOCKERFILE_EOF
+        docker build -t lprett/mt5linux:mt5-installed "${WINE_BUILD_DIR}"
+        rm -rf "${WINE_BUILD_DIR}"
+    fi
+fi
+
 # 3. Start Docker containers (Hot Boot model: Wine prefix boots with existing Named Pipes)
 ACTIVE_SERVICES=""
 if [ -f "data/active_services.txt" ] && [ -s "data/active_services.txt" ]; then
@@ -299,7 +333,8 @@ EOF
 
     # 4c. Deep MT5-level readiness gate through each container's RPyC bridge
     echo "[Cloud Harness] Validating active MT5 bridges (MT5-level deep gate, cycle ${CYCLE})..."
-    python3 << EOF > "logs/deep_gate_${CYCLE}.log" 2>&1
+    set +e
+    python3 << 'EOF' 2>&1 | tee "logs/deep_gate_${CYCLE}.log"
 import json, os, subprocess, sys, time
 
 if not os.path.exists('data/active_accounts.json'):
@@ -378,12 +413,14 @@ if failed:
 else:
     print('ALL_CONTAINERS_READY')
 EOF
+    GATE_RC=${PIPESTATUS[0]}
+    set -e
 
-    if grep -q "ALL_CONTAINERS_READY" "logs/deep_gate_${CYCLE}.log"; then
+    if [ "${GATE_RC}" -eq 0 ] && grep -q "ALL_CONTAINERS_READY" "logs/deep_gate_${CYCLE}.log"; then
         echo "[Cloud Harness] All containers passed the deep MT5 gate on cycle ${CYCLE}."
         break
     fi
-    echo "[Cloud Harness] Cycle ${CYCLE} completed without all containers ready; retrying after 30s."
+    echo "[Cloud Harness] Cycle ${CYCLE} exited (${GATE_RC}) without all containers ready; retrying after 30s."
     tail -30 "logs/deep_gate_${CYCLE}.log" || true
     sleep 30
 done
