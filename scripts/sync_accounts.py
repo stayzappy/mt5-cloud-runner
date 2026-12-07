@@ -65,7 +65,9 @@ try:
             f.write(f'MT5_LOGIN={login}\n')
             f.write(f'MT5_PASSWORD={acc.get("mt5_password", "")}\n')
             srv = acc.get("mt5_server", "Exness-MT5Trial9")
-            if "aiwa" in srv.lower() or "aiwa" in aid.lower():
+            if srv.startswith("Exness-MT5") or srv == "AiwaCapital-Server":
+                pass
+            elif "aiwa" in srv.lower() or "aiwa" in aid.lower():
                 srv = "AiwaCapital-Server"
             elif "real21" in srv.lower() or "cent" in aid.lower():
                 srv = "Exness-MT5Real21"
