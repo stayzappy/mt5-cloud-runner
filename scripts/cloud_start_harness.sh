@@ -72,21 +72,38 @@ if [ -f config/dual_pair_accounts.json ]; then
     done < <(python3 -c "import json; [print(a) for a in json.load(open('config/dual_pair_accounts.json'))]" 2>/dev/null || true)
 fi
 
-# 2b. Upgrade Wine inside lprett/mt5linux:mt5-installed to Wine >= 10.0 on cloud runners
-# MetaQuotes MT5 build 6380+ rejects/freezes on Wine 9.17; upgrading winehq-devel keeps
-# the existing Debian bookworm /opt/wineprefix, RPyC server, and named pipes intact.
+# 2b. Prepare lprett/mt5linux:mt5-installed with Wine 11.0 + MT5 build 6328 + MetaTrader5 5.0.6231
+# Evidence (2026-12-07):
+# - Base image build 5616 fails Themida on Wine >=10 and fails Exness broker check ("Old version").
+# - Build 6328 (from mt5_modern_build.tar.gz) boots cleanly on Wine 11.0 without Themida or
+#   Wine-version warnings, and pairs with MetaTrader5 >= 5.0.6231.
+# - LiveUpdate must be neutered so 6328 does not auto-upgrade to 6380 across container restarts.
+# - wineboot -u and pip install must run under --security-opt seccomp=unconfined (Docker build lacks it).
 if [ "${SKIP_WINE_UPGRADE:-false}" != "true" ]; then
-    echo "[Cloud Harness] Ensuring container image lprett/mt5linux:mt5-installed has Wine >= 10.0..."
+    echo "[Cloud Harness] Ensuring container image has Wine 11.0 + MT5 6328 + MetaTrader5 5.0.6231..."
     docker pull lprett/mt5linux:mt5-installed
     CURRENT_WINE=$(docker run --rm --entrypoint wine lprett/mt5linux:mt5-installed --version 2>/dev/null || echo "unknown")
     echo "[Cloud Harness] Base image Wine version: ${CURRENT_WINE}"
-    if echo "$CURRENT_WINE" | grep -qE '^wine-(1[0-9]|[2-9][0-9])\.'; then
+    if echo "$CURRENT_WINE" | grep -qE '^wine-11\.'; then
         echo "[Cloud Harness] Image already runs ${CURRENT_WINE}; skipping Wine upgrade."
     else
+        if [ ! -f "data/mt5_modern_build.tar.gz" ]; then
+            echo "[Cloud Harness] Downloading mt5_modern_build.tar.gz (build 6328) on cloud runner..."
+            gh release download latest-engine \
+                --repo stayzappy/mt5-forex-bot \
+                --pattern "mt5_modern_build.tar.gz" \
+                --dir data \
+                --clobber
+        fi
         WINE_BUILD_DIR=$(mktemp -d)
+        tar -xzf data/mt5_modern_build.tar.gz -C "${WINE_BUILD_DIR}"
         cat << 'DOCKERFILE_EOF' > "${WINE_BUILD_DIR}/Dockerfile"
 FROM lprett/mt5linux:mt5-installed
+ENV WINEDLLOVERRIDES="mscoree,mshtml="
+COPY terminal64.exe MetaEditor64.exe metatester64.exe /tmp/mt5_6328/
 RUN set -eu; \
+    cp -f /tmp/mt5_6328/* "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/"; \
+    rm -rf /tmp/mt5_6328; \
     apt-get update; \
     apt-get install -y --no-install-recommends curl ca-certificates gnupg; \
     mkdir -p /etc/apt/keyrings; \
@@ -94,29 +111,34 @@ RUN set -eu; \
     rm -f /etc/apt/sources.list.d/winehq*.sources /etc/apt/sources.list.d/winehq*.list; \
     curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
     apt-get update; \
-    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386; then \
-        echo "[Wine Upgrade] Direct winehq-devel upgrade failed (2026-12-07: wine-devel 11.11 repo metadata broken); pinning 10.14."; \
-    fi; \
-    # Remove the shipped 9.17 FIRST: a one-step multi-arch upgrade fails with
-    # "trying to overwrite /opt/wine-devel/bin/wine, which is also in package
-    # wine-devel-i386:i386 9.17" (old i386 still owns the shared paths).
     DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends \
-        winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 \
-        wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; \
+        winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
-    # Migrate the existing prefix: a 9.17-era /opt/wineprefix hangs under wine
-    # 10.x without a prefix upgrade (terminal never starts -> deep-gate timeout).
-    WINEDEBUG=-all wineserver -k 2>/dev/null || true; \
-    WINEDEBUG=-all wineboot -u 2>/dev/null || true; \
-    WINEDEBUG=-all wineserver -k 2>/dev/null || true; \
     WVER=$(wine --version); \
-    echo "[Wine Upgrade] Installed ${WVER} (prefix migrated)"; \
-    echo "$WVER" | grep -qE '^wine-10\.'
+    echo "[Wine Upgrade] Installed ${WVER}"; \
+    echo "$WVER" | grep -qE '^wine-11\.'
 DOCKERFILE_EOF
-        docker build -t lprett/mt5linux:mt5-installed "${WINE_BUILD_DIR}"
+        docker build -t mt5_wine11_base "${WINE_BUILD_DIR}"
         rm -rf "${WINE_BUILD_DIR}"
+
+        echo "[Cloud Harness] Migrating Wine 11 prefix, upgrading MetaTrader5 package, and pinning build 6328..."
+        docker rm -f mt5_prep_ctr 2>/dev/null || true
+        docker run -d --name mt5_prep_ctr --security-opt seccomp=unconfined --entrypoint sh mt5_wine11_base -c "sleep 300"
+        docker exec mt5_prep_ctr sh -c '
+            set -eu
+            WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
+            WINEDEBUG=-all wine python -m pip install -q -U MetaTrader5
+            WINEDEBUG=-all wine python -m pip show MetaTrader5 | grep Version
+            for d in /opt/wineprefix/drive_c/users/root/AppData/Roaming/MetaQuotes/Terminal/*/ "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/"; do
+                rm -rf "${d}liveupdate" && touch "${d}liveupdate" && chmod 444 "${d}liveupdate"
+            done
+            (WINEDEBUG=-all wineserver -k || true)
+            (WINEDEBUG=-all wineserver -w || true)
+        '
+        docker commit --change 'ENTRYPOINT ["./start.sh"]' --change 'CMD []' mt5_prep_ctr lprett/mt5linux:mt5-installed
+        docker rm -f mt5_prep_ctr
     fi
 fi
 
@@ -246,18 +268,12 @@ from concurrent.futures import ThreadPoolExecutor
 # per-container deadline would multiply the total wait by the account count).
 # Primary signal: in-container RPyC terminal build >= 6000 (LiveUpdate relaunch
 # done). Fallback: the UTF-16 terminal log boot counter.
-deadline = time.time() + 420
+deadline = time.time() + 120
 pending = {a['container'] for a in active}
 last_counts = {}
 diagnosed = set()
 build_confirmed = set()
 while pending and time.time() < deadline:
-    with ThreadPoolExecutor(max_workers=min(4, len(pending))) as pool:
-        probe_results = dict(zip(pending, pool.map(terminal_build, list(pending))))
-    for cname in list(pending):
-        if probe_results.get(cname, 0) >= 6000:
-            build_confirmed.add(cname)
-            pending.discard(cname)
     for cname in list(pending):
         logs = today_logs(cname)
         if logs and cname not in diagnosed:
@@ -268,7 +284,14 @@ while pending and time.time() < deadline:
         if count >= 2:
             pending.discard(cname)
     if pending:
-        time.sleep(10)
+        with ThreadPoolExecutor(max_workers=min(4, len(pending))) as pool:
+            probe_results = dict(zip(pending, pool.map(terminal_build, list(pending))))
+        for cname in list(pending):
+            if probe_results.get(cname, 0) >= 6000:
+                build_confirmed.add(cname)
+                pending.discard(cname)
+    if pending:
+        time.sleep(5)
 
 for cname in sorted(build_confirmed | set(last_counts)):
     if cname in build_confirmed:
@@ -353,9 +376,18 @@ NewsEnable=0
     p = subprocess.Popen(['docker', 'exec', '-i', cname, 'sh', '-c', f'cat > "{target_dir}/mt5cfg.ini" && cp "{target_dir}/mt5cfg.ini" /mt5linux/mt5cfg.ini'], stdin=subprocess.PIPE)
     p.communicate(input=cfg_content.encode())
 
+    # Ensure AppData/profile copy never restored a liveupdate binary or folder
+    subprocess.run(['docker', 'exec', cname, 'sh', '-c',
+                    'for d in /opt/wineprefix/drive_c/users/root/AppData/Roaming/MetaQuotes/Terminal/*/ "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/"; do rm -rf "${d}liveupdate" && touch "${d}liveupdate" && chmod 444 "${d}liveupdate"; done'],
+                   stderr=subprocess.DEVNULL)
+
     print(f'[Cloud Harness] Restarting container {cname} to load MT5 configuration...')
     subprocess.run(['docker', 'restart', cname], check=True)
+    subprocess.run(['docker', 'exec', '-d', '-e', 'DISPLAY=:100', cname, 'python3', '/mt5linux/modal_suppressor.py'], stderr=subprocess.DEVNULL)
 EOF
+
+    echo "[Cloud Harness] Waiting 20s for restarted MT5 + RPyC bridge initialization..."
+    sleep 20
 
     # 4c. Deep MT5-level readiness gate through each container's RPyC bridge
     echo "[Cloud Harness] Validating active MT5 bridges (MT5-level deep gate, cycle ${CYCLE})..."
@@ -388,7 +420,12 @@ def run_gate(cname):
     p = subprocess.Popen(['docker', 'exec', '-i', cname, 'sh', '-c',
                           'cat > /tmp/mt5_gate.py && cd /mt5linux && wine python /tmp/mt5_gate.py'],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    out, _ = p.communicate(input=PROBE.encode(), timeout=120)
+    try:
+        out, _ = p.communicate(input=PROBE.encode(), timeout=35)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return 'GATE_ERROR subprocess timeout (35s)'
     return (out or b'').decode('utf-8', errors='ignore')
 
 def dump_diag(cname, aid):
@@ -397,7 +434,7 @@ def dump_diag(cname, aid):
     subprocess.run(['docker', 'exec', cname, 'sh', '-c',
                     'cat "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/mt5cfg.ini" 2>/dev/null | tr -d "\\000" | head -8'])
     subprocess.run(['docker', 'exec', cname, 'sh', '-c',
-                    'tail -25 "$(ls -t /opt/wineprefix/drive_c/Program\\ Files/MetaTrader\\ 5/logs/*.log 2>/dev/null | head -1)" 2>/dev/null | tr -d "\\000" | tail -20'])
+                    'LOG=$(ls -t "/opt/wineprefix/drive_c/Program Files/MetaTrader 5/logs/"*.log /opt/wineprefix/drive_c/users/root/AppData/Roaming/MetaQuotes/Terminal/*/logs/*.log 2>/dev/null | head -1); [ -n "$LOG" ] && echo "LOG:$LOG" && tail -30 "$LOG" | tr -d "\\000" | tail -25'])
     subprocess.run(['docker', 'logs', '--tail', '30', cname])
 
 failed = []
@@ -416,7 +453,7 @@ for a in active:
                     expected_login = None
     print(f'[Cloud Harness] Deep-gating MT5 bridge in container {cname} (port 18812 / host {port} for {aid})...', flush=True)
     ok = False
-    for attempt in range(1, 13):
+    for attempt in range(1, 9):
         try:
             out = run_gate(cname)
             if 'GATE_RESULT True' in out:
