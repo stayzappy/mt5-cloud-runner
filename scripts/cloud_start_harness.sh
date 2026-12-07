@@ -94,7 +94,16 @@ RUN set -eu; \
     rm -f /etc/apt/sources.list.d/winehq*.sources /etc/apt/sources.list.d/winehq*.list; \
     curl -fsSL https://dl.winehq.org/wine-builds/debian/dists/bookworm/winehq-bookworm.sources -o /etc/apt/sources.list.d/winehq-bookworm.sources; \
     apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel; \
+    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386; then \
+        echo "[Wine Upgrade] Direct winehq-devel upgrade failed; printing solver diagnostics..."; \
+        DEBIAN_FRONTEND=noninteractive apt-get install -s -o Debug::pkgProblemResolver=yes winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
+        echo "[Wine Upgrade] Trying winehq-devel=10.14~bookworm-1..."; \
+        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-devel=10.14~bookworm-1 wine-devel=10.14~bookworm-1 wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; then \
+            echo "[Wine Upgrade] Falling back to winehq-stable..."; \
+            DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends winehq-stable wine-stable wine-stable-amd64 wine-stable-i386:i386; \
+        fi; \
+    fi; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
     WVER=$(wine --version); \
