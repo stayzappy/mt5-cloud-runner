@@ -46,23 +46,25 @@ jobs:
               DEBIAN_FRONTEND=noninteractive apt-get remove -y winehq-devel wine-devel wine-devel-amd64 wine-devel-i386:i386 || true; \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --install-recommends ${{ matrix.wine_spec.pkgs }}; \
               apt-get clean; rm -rf /var/lib/apt/lists/*; \
-              wine --version; \
-              WINEDEBUG=-all wineserver -k 2>/dev/null || true; \
-              WINEDEBUG=-all wineboot -u 2>/dev/null || true; \
-              WINEDEBUG=-all wine python -m pip install -q -U MetaTrader5; \
-              WINEDEBUG=-all wineserver -k 2>/dev/null || true
+              wine --version
           EOF
           cp /tmp/mt5_6328/terminal64.exe /tmp/mt5_6328/MetaEditor64.exe /tmp/mt5_6328/metatester64.exe /tmp/wtest/
-          docker build -t mt5_test_img /tmp/wtest
+          docker build -t mt5_prep_base /tmp/wtest
+
+          # Run wineboot -u and pip install INSIDE seccomp=unconfined container, then commit!
+          docker run -d --name prep --security-opt seccomp=unconfined --entrypoint sh mt5_prep_base -c "sleep 300"
+          docker exec prep sh -c 'WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u && WINEDEBUG=-all wine python -m pip install -q -U MetaTrader5 && WINEDEBUG=-all wine python -m pip show MetaTrader5 | grep Version && (WINEDEBUG=-all wineserver -k || true) && (WINEDEBUG=-all wineserver -w || true)'
+          docker commit --change 'ENTRYPOINT ["./start.sh"]' --change 'CMD []' prep mt5_test_img
+          docker rm -f prep
+
           docker run -d --name mt5_test --security-opt seccomp=unconfined \
             -e WINEDLLOVERRIDES="mscoree,mshtml=" \
             -e MT5_HOST=0.0.0.0 -e VNC_PASSWORD=password mt5_test_img
           sleep 25
-          echo "=== PIP & LOGS ==="
-          docker exec mt5_test sh -c 'wine python -m pip show MetaTrader5 | grep -E "Name:|Version:"'
+          echo "=== LOGS ==="
           docker exec mt5_test sh -c 'find /opt/wineprefix -name "2026*.log" -mmin -5 -exec sh -c "echo FILE:{}; cat \"{}\" | tr -d \"\\000\" | tail -25" \;'
           echo "=== RPYC INIT TEST ==="
-          for i in 1 2 3; do
+          for i in 1 2 3 4; do
             OUT=$(docker exec mt5_test sh -c 'cd /mt5linux && timeout 25 wine python -c "import rpyc; c=rpyc.classic.connect(\"127.0.0.1\", 18812); c._config[\"sync_request_timeout\"]=20; m=c.modules[\"MetaTrader5\"]; ok=m.initialize(); ti=m.terminal_info(); print(\"RPYC_OK\", ok, m.last_error(), getattr(ti,\"build\",None))"' 2>&1 || true)
             echo "attempt $i: $OUT"
             echo "$OUT" | grep -q "RPYC_OK True" && break
