@@ -5,13 +5,6 @@ services:
     restart: unless-stopped
     security_opt:
       - seccomp:unconfined
-    extra_hosts:
-      # Block MetaQuotes auto-update: MT5 6380 (auto-updated 2026-12-07) hangs on
-      # the available Wine builds. Pin the proven 6230 terminal from the cached
-      # package (authorized fine through 2026-12-06 21:05 WAT).
-      - "download.mql5.com:127.0.0.1"
-      - "update.mql5.com:127.0.0.1"
-      - "www.mql5.com:127.0.0.1"
     ports:
       - "8080:6081"   # noVNC web UI on http://localhost:8080
       - "5901:5901"   # VNC protocol port
@@ -29,13 +22,6 @@ services:
     restart: unless-stopped
     security_opt:
       - seccomp:unconfined
-    extra_hosts:
-      # Block MetaQuotes auto-update: MT5 6380 (auto-updated 2026-12-07) hangs on
-      # the available Wine builds. Pin the proven 6230 terminal from the cached
-      # package (authorized fine through 2026-12-06 21:05 WAT).
-      - "download.mql5.com:127.0.0.1"
-      - "update.mql5.com:127.0.0.1"
-      - "www.mql5.com:127.0.0.1"
     ports:
       - "8081:6081"   # noVNC web UI on http://localhost:8081
       - "5902:5901"   # VNC protocol port
@@ -53,13 +39,6 @@ services:
     restart: unless-stopped
     security_opt:
       - seccomp:unconfined
-    extra_hosts:
-      # Block MetaQuotes auto-update: MT5 6380 (auto-updated 2026-12-07) hangs on
-      # the available Wine builds. Pin the proven 6230 terminal from the cached
-      # package (authorized fine through 2026-12-06 21:05 WAT).
-      - "download.mql5.com:127.0.0.1"
-      - "update.mql5.com:127.0.0.1"
-      - "www.mql5.com:127.0.0.1"
     ports:
       - "8082:6081"   # noVNC web UI on http://localhost:8082
       - "5903:5901"   # VNC protocol port
@@ -77,13 +56,6 @@ services:
     restart: unless-stopped
     security_opt:
       - seccomp:unconfined
-    extra_hosts:
-      # Block MetaQuotes auto-update: MT5 6380 (auto-updated 2026-12-07) hangs on
-      # the available Wine builds. Pin the proven 6230 terminal from the cached
-      # package (authorized fine through 2026-12-06 21:05 WAT).
-      - "download.mql5.com:127.0.0.1"
-      - "update.mql5.com:127.0.0.1"
-      - "www.mql5.com:127.0.0.1"
     ports:
       - "8083:6081"   # noVNC web UI on http://localhost:8083
       - "5904:5901"   # VNC protocol port

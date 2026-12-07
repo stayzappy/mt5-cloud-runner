@@ -106,8 +106,13 @@ RUN set -eu; \
         wine-devel-amd64=10.14~bookworm-1 wine-devel-i386:i386=10.14~bookworm-1; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
+    # Migrate the existing prefix: a 9.17-era /opt/wineprefix hangs under wine
+    # 10.x without a prefix upgrade (terminal never starts -> deep-gate timeout).
+    WINEDEBUG=-all wineserver -k 2>/dev/null || true; \
+    WINEDEBUG=-all wineboot -u 2>/dev/null || true; \
+    WINEDEBUG=-all wineserver -k 2>/dev/null || true; \
     WVER=$(wine --version); \
-    echo "[Wine Upgrade] Installed ${WVER}"; \
+    echo "[Wine Upgrade] Installed ${WVER} (prefix migrated)"; \
     echo "$WVER" | grep -qE '^wine-10\.'
 DOCKERFILE_EOF
         docker build -t lprett/mt5linux:mt5-installed "${WINE_BUILD_DIR}"
